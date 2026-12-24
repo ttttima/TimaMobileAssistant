@@ -1,0 +1,14 @@
+.gradle/
+.kotlin/
+build/
+.idea/
+*.iml
+local.properties
+*.apk
+*.jks
+*.keystore
+keystore.properties
+secrets.properties
+.env
+*.vcf
+app/src/test/**/Private*
