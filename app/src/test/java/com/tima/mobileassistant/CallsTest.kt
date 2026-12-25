@@ -61,4 +61,11 @@ class CallsTest {
         }
         assertNull(Calls.cleanHandle(" @ "))
     }
+
+    @Test fun `beeper names for each app`() {
+        for (name in listOf("facebook", "facebookgo", "Messenger", "local-facebook", "fb", "meta")) assertEquals(name, Platform.MESSENGER, Platform.of(name))
+        for (name in listOf("instagram", "instagramgo", "meta-instagram")) assertEquals(name, Platform.INSTAGRAM, Platform.of(name))
+        assertEquals(Platform.TELEGRAM, Platform.of("telegram"))
+        assertNull(Platform.of("discord"))
+    }
 }

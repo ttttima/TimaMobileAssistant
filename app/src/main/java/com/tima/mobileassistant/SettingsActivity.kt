@@ -278,10 +278,11 @@ class SettingsActivity : ComponentActivity() {
                 onBack = { choosingChat = false },
                 onChoose = { chat ->
                     form = current.copy(
-                        platform = Platform.of(chat.protocol),
+                        // An app Beeper names in an unknown way keeps the one chosen above.
+                        platform = Platform.of(chat.protocol) ?: current.platform,
                         roomId = chat.roomId,
                         chatTitle = chat.title,
-                        handle = current.handle.takeIf { Platform.of(chat.protocol) == current.platform }.orEmpty(),
+                        handle = current.handle.takeIf { (Platform.of(chat.protocol) ?: current.platform) == current.platform }.orEmpty(),
                     )
                     choosingChat = false
                 },
@@ -752,7 +753,7 @@ private fun ChatRow(chat: Chat, selected: Boolean, onClick: () -> Unit) {
             color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
         )
         val time = if (chat.lastActivity > 0) DateUtils.getRelativeTimeSpanString(chat.lastActivity) else null
-        Small(listOfNotNull(Platform.of(chat.protocol)?.label, time).joinToString(", "))
+        Small(listOfNotNull(Platform.of(chat.protocol)?.label ?: chat.protocol.ifBlank { null }, time).joinToString(", "))
     }
 }
 
@@ -760,7 +761,8 @@ private fun ChatRow(chat: Chat, selected: Boolean, onClick: () -> Unit) {
 private fun chatsFor(form: PersonForm, all: List<Chat>): List<Chat> {
     val chats = all.filter { chat ->
         val platform = Platform.of(chat.protocol)
-        chat.oneToOne && platform != null && (form.platform == null || form.platform == platform)
+        // Chats from apps Beeper names in an unknown way are shown too, so they can still be chosen.
+        chat.oneToOne && (platform == null || form.platform == null || form.platform == platform)
     }.sortedByDescending { it.lastActivity }
     val names = form.toPerson().names.filter { it.isNotEmpty() }
     val best = names.flatMap { name ->

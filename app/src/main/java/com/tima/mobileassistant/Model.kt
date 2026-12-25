@@ -1,17 +1,19 @@
 package com.tima.mobileassistant
 
-/** Apps Beeper can reach. [ids] are the starts of Beeper's protocol names, checked on the S25. */
+/** Apps Beeper can reach. [ids] are parts of Beeper's protocol names. */
 enum class Platform(val label: String, val ids: List<String>, val packageName: String?) {
-    MESSENGER("Messenger", listOf("facebook", "messenger"), "com.facebook.orca"),
+    MESSENGER("Messenger", listOf("facebook", "messenger", "fb", "meta"), "com.facebook.orca"),
     INSTAGRAM("Instagram", listOf("instagram"), "com.instagram.android"),
     TELEGRAM("Telegram", listOf("telegram"), "org.telegram.messenger"),
     WHATSAPP("WhatsApp", listOf("whatsapp"), "com.whatsapp"),
     SIGNAL("Signal", listOf("signal"), "org.thoughtcrime.securesms");
 
-    fun matches(protocol: String) = ids.any { protocol.startsWith(it, ignoreCase = true) }
+    /** Beeper's names vary ("facebookgo", "local-facebook"), so any part of the name counts. */
+    fun matches(protocol: String) = ids.any { protocol.contains(it, ignoreCase = true) }
 
     companion object {
-        fun of(protocol: String) = entries.find { it.matches(protocol) }
+        /** Messenger's "meta" also turns up in Instagram's names, so every other app wins over it. */
+        fun of(protocol: String) = entries.filter { it.matches(protocol) }.minByOrNull { it == MESSENGER }
     }
 }
 
