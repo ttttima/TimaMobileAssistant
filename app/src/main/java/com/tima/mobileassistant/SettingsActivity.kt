@@ -339,8 +339,8 @@ class SettingsActivity : ComponentActivity() {
             )
             KeySection(
                 "Claude API key",
-                "Used only for commands the simple rules can't handle. Those are then sent to Anthropic, roughly " +
-                    "\$0.10 a month. The key is stored encrypted on this phone.",
+                "Used only for commands the simple rules can't handle. Those are then sent to Anthropic. The key is stored " +
+                    "encrypted on this phone. This month: \$${"%.2f".format(java.util.Locale.US, prefs.claudeSpent)} of the \$10 limit.",
                 claudeKey,
             )
             if (!BuildConfig.DEBUG) Section("Updates") { UpdateSettings(Modifier.padding(horizontal = 8.dp)) }

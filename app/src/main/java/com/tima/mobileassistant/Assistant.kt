@@ -52,7 +52,7 @@ sealed class Step {
     class Listening(val message: Plan.Message? = null) : Step()
     class Thinking : Step()
     class Pick(val title: String, val note: String, val options: List<Option>) : Step()
-    class Confirm(val plan: Plan, seconds: Int?) : Step() {
+    class Confirm(val plan: Plan, val seconds: Int?) : Step() {
         /** Null: waits for a tap. */
         var secondsLeft by mutableStateOf(seconds)
     }
@@ -221,7 +221,10 @@ class Assistant(private val context: Context, private val host: Host) : Speech.E
             var understood: Result<Command>? = null
             if (needsAi(parsed)) {
                 val key = io { prefs.apiKey }
-                if (!key.isNullOrBlank()) understood = io { Claude.understand(key, text) }
+                if (!key.isNullOrBlank()) understood = io {
+                    if (prefs.claudeSpent >= Claude.MONTHLY_LIMIT) Result.failure(Exception("This month's \$10 Claude limit is used up. It starts again on the 1st"))
+                    else Claude.understand(key, text) { prefs.addClaudeCost(it) }
+                }
             }
             when (val outcome = settle(parsed, understood)) {
                 is Outcome.Run -> run(outcome.command)

@@ -114,4 +114,9 @@ class ClaudeTest {
         assertTrue(Claude.errorFor(429).contains("limit"))
         assertEquals(Claude.errorFor(500), Claude.errorFor(529))
     }
+
+    @Test fun `cost from token usage`() {
+        org.junit.Assert.assertEquals(0.0006, Claude.cost("""{"usage":{"input_tokens":1000,"output_tokens":1000}}"""), 1e-9)
+        org.junit.Assert.assertEquals(0.002, Claude.cost("""{"content":[]}"""), 1e-9)
+    }
 }

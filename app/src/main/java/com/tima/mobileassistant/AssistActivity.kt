@@ -24,7 +24,17 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -223,16 +233,17 @@ private fun AssistActivity.Overlay(assistant: Assistant, look: Look, close: () -
                 Modifier.padding(16.dp).widthIn(max = 560.dp).fillMaxWidth()
                     .onGloballyPositioned { cardTop = it.positionInRoot().y }
                     .pointerInput(Unit) { detectTapGestures { } },
-                shape = MaterialTheme.shapes.extraLarge,
+                shape = RoundedCornerShape(32.dp),
                 // Lighter than the background, so the card stands out over dark apps too.
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
             ) {
-                Column(Modifier.animateContentSize(tween(260)).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(
+                    Modifier.animateContentSize(tween(320, easing = FastOutSlowInEasing)).padding(horizontal = 24.dp, vertical = 22.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
                     val step = assistant.step
-                    if (assistant.test) {
-                        Text("Test, nothing is sent", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
-                    }
+                    if (assistant.test) TestMark()
                     // Outside of the step, so that the words stay in place when listening ends.
                     talking.value = step is Step.Listening || step is Step.Thinking && talking.value
                     if (talking.value) {
@@ -249,11 +260,14 @@ private fun AssistActivity.Overlay(assistant: Assistant, look: Look, close: () -
 private fun ColumnScope.StepContent(step: Step, assistant: Assistant, close: () -> Unit) {
     when (step) {
         is Step.Listening -> {
-            val to = step.message?.let { " for ${it.person.nickname}" }.orEmpty()
-            Text(if (assistant.micReady) "Listening$to" else "Starting…", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (step.message == null) StartOver(assistant, speak = false) else Quiet("Cancel", close)
+            val message = step.message
+            if (message == null) Languages(assistant)
+            else Row(verticalAlignment = Alignment.CenterVertically) {
+                Small("for ${message.person.nickname}")
+                Quiet("Cancel", close)
+            }
         }
-        is Step.Thinking -> Busy("One moment…")
+        is Step.Thinking -> Busy("One moment")
         is Step.Pick -> {
             Title(step.title)
             if (step.note.isNotEmpty()) Text(step.note, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -264,9 +278,9 @@ private fun ColumnScope.StepContent(step: Step, assistant: Assistant, close: () 
         }
         is Step.Confirm -> Confirm(step, assistant, close)
         is Step.Working -> Busy(step.text)
-        is Step.Done -> Title(step.text)
+        is Step.Done -> Text(step.text, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
         is Step.Failed -> {
-            Body(step.text)
+            Body(step.text, center = true)
             if (step.options.isNotEmpty()) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     step.options.forEach { option ->
@@ -281,26 +295,21 @@ private fun ColumnScope.StepContent(step: Step, assistant: Assistant, close: () 
 
 @Composable
 private fun ColumnScope.Confirm(step: Step.Confirm, assistant: Assistant, close: () -> Unit) {
-    val left = step.secondsLeft
-    when (val plan = step.plan) {
-        is Plan.Message -> {
-            Title("To ${plan.person.nickname}")
-            Text("${plan.app}, ${plan.chatTitle}", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Body(plan.text)
-            Text(
-                if (left == null) "Check the text, then tap Send" else "Sending in $left s",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        is Plan.Call -> {
-            Title("Calling ${plan.person.nickname}")
-            Text(
-                listOfNotNull(plan.platform.label, plan.chatTitle, left?.let { "in $it s" }).joinToString(", "),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+    val plan = step.plan
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Title(plan.person.nickname)
+        Small(
+            when (plan) {
+                is Plan.Message -> listOf(plan.app, plan.chatTitle).distinct().joinToString(" · ")
+                is Plan.Call -> "Call in ${plan.platform.label}"
+            }
+        )
     }
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    if (plan is Plan.Message) Body(plan.text, center = true)
+    val total = step.seconds
+    if (total == null) Small(if (plan is Plan.Message) "Check the text, then tap Send" else "Tap to call")
+    else Countdown(step.secondsLeft ?: 0, total)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
         Button({ assistant.confirmNow(step) }, Modifier.heightIn(min = 48.dp)) {
             Text(if (step.plan is Plan.Message) "Send" else "Call now")
         }
@@ -309,10 +318,55 @@ private fun ColumnScope.Confirm(step: Step.Confirm, assistant: Assistant, close:
     }
 }
 
+/** A thin line that empties as the countdown runs out. */
 @Composable
-private fun StartOver(assistant: Assistant, speak: Boolean = true) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (speak) Quiet("Speak again") { assistant.listen() }
+private fun Countdown(left: Int, total: Int) {
+    val shown by animateFloatAsState(left.toFloat() / total, tween(1_000, easing = LinearEasing), label = "countdown")
+    Box(
+        Modifier.fillMaxWidth(0.5f).height(3.dp).clip(CircleShape)
+            .background(MaterialTheme.colorScheme.outlineVariant)
+            .semantics { contentDescription = "Sending in $left seconds" },
+    ) {
+        Box(Modifier.fillMaxWidth(shown).fillMaxHeight().clip(CircleShape).background(MaterialTheme.colorScheme.primary))
+    }
+}
+
+/** A small mark that says nothing will really be sent. */
+@Composable
+private fun TestMark() = Row(
+    Modifier.fillMaxWidth(),
+    horizontalArrangement = Arrangement.End,
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    Box(Modifier.size(6.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
+    Text(
+        "  TEST",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.semantics { contentDescription = "Test mode, nothing is sent" },
+    )
+}
+
+@Composable
+private fun Small(text: String) = Text(
+    text,
+    style = MaterialTheme.typography.bodyMedium,
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+    textAlign = TextAlign.Center,
+)
+
+@Composable
+private fun StartOver(assistant: Assistant) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.Center) {
+        Quiet("Speak again") { assistant.listen() }
+        Languages(assistant)
+    }
+}
+
+/** PL · EN, the chosen one lit. */
+@Composable
+private fun Languages(assistant: Assistant) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
         LANGUAGES.forEach { (code, name) ->
             val chosen = code == assistant.language
             TextButton(
@@ -325,7 +379,8 @@ private fun StartOver(assistant: Assistant, speak: Boolean = true) {
             ) {
                 Text(
                     code.take(2).uppercase(),
-                    color = if (chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
                 )
             }
         }
@@ -346,14 +401,15 @@ private fun Choice(option: Option, onClick: () -> Unit) {
 }
 
 @Composable
-private fun Title(text: String) = Text(text, style = MaterialTheme.typography.titleLarge)
+private fun Title(text: String) = Text(text, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
 
 /** Long texts scroll, so that the buttons below always stay on screen. */
 @Composable
-private fun ColumnScope.Body(text: String) = Text(
+private fun ColumnScope.Body(text: String, center: Boolean = false) = Text(
     text,
     Modifier.weight(1f, fill = false).heightIn(max = 240.dp).verticalScroll(rememberScrollState()),
-    style = MaterialTheme.typography.bodyLarge,
+    style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp),
+    textAlign = if (center) TextAlign.Center else TextAlign.Start,
 )
 
 @Composable
@@ -361,8 +417,8 @@ private fun Busy(text: String) = Row(
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(12.dp),
 ) {
-    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-    Text(text, style = MaterialTheme.typography.titleMedium)
+    CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.5.dp)
+    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable

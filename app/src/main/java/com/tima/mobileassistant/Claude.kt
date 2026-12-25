@@ -13,9 +13,15 @@ object Claude {
     /** Its message is always one of the fixed texts below, so it is safe to show. */
     private class Failure(message: String) : Exception(message)
 
-    /** Blocking, call off the main thread. */
-    fun understand(apiKey: String, command: String): Result<Command> = try {
-        Result.success(if (command.isBlank()) Command.Unknown else parse(post(apiKey, requestBody(command))))
+    /** Blocking, call off the main thread. [onCost] gets what the answer cost, in US dollars. */
+    fun understand(apiKey: String, command: String, onCost: (Double) -> Unit = {}): Result<Command> = try {
+        Result.success(
+            if (command.isBlank()) Command.Unknown
+            else post(apiKey, requestBody(command)).let { answer ->
+                onCost(cost(answer))
+                parse(answer)
+            }
+        )
     } catch (e: Failure) {
         Result.failure(e)
     } catch (_: SocketTimeoutException) {
@@ -51,6 +57,16 @@ object Claude {
             connection.disconnect()
         }
     }
+
+    /** Claude Haiku 5.5: $0.10 per million input tokens, $0.50 per million output tokens. Without usage, the most it could be. */
+    internal fun cost(json: String): Double {
+        val usage = runCatching { JSONObject(json).getJSONObject("usage") }.getOrNull() ?: return 0.002
+        val input = usage.optLong("input_tokens") + usage.optLong("cache_creation_input_tokens") * 1.25 + usage.optLong("cache_read_input_tokens") * 0.1
+        return (input * 0.10 + usage.optLong("output_tokens") * 0.50) / 1_000_000
+    }
+
+    /** Claude is never asked again once this much was spent in a month. */
+    const val MONTHLY_LIMIT = 10.0
 
     internal fun errorFor(status: Int) = when (status) {
         400, 402 -> "Claude turned this down. Your API credit may have run out. Check it at platform.claude.com"

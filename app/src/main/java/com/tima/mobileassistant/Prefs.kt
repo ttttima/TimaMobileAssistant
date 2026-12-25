@@ -65,6 +65,17 @@ class Prefs(context: Context) {
             store.edit { if (key.isEmpty()) remove("groqKey") else putString("groqKey", KeyBox.close(key, "groqKey")) }
         }
 
+    /** What Claude cost this calendar month, in US dollars, counted from each answer. */
+    val claudeSpent: Double
+        get() = if (store.getString("claudeMonth", null) == thisMonth()) store.getLong("claudeMicros", 0) / 1e6 else 0.0
+
+    fun addClaudeCost(usd: Double) = synchronized(PEOPLE_LOCK) {
+        val total = claudeSpent + usd
+        store.edit { putString("claudeMonth", thisMonth()).putLong("claudeMicros", (total * 1e6).toLong()) }
+    }
+
+    private fun thisMonth() = java.time.YearMonth.now().toString()
+
     var people: List<Person>
         get() = synchronized(PEOPLE_LOCK) {
             try {
