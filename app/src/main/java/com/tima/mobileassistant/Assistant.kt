@@ -277,14 +277,21 @@ class Assistant(private val context: Context, private val host: Host) : Speech.E
     }
 
     /** Finds the chat to write to or call in. */
-    private suspend fun reach(command: Command.Contact, person: Person?) {
+    private suspend fun reach(command: Command.Contact, saved: Person?) {
+        var person = saved
         if (command is Command.Message && command.draft == null) return
         if (!Beeper.isInstalled(context)) {
             step = Step.Failed("Beeper isn't installed. Install it and sign in, then try again")
             return
         }
-        if (person?.roomId != null && (command.platform == null || command.platform == person.platform)) {
-            return ready(command, person, person.roomId, person.platform, person.platform?.label ?: "Beeper", person.chatTitle ?: person.nickname)
+        val room = person?.roomId
+        if (person != null && room != null && (command.platform == null || command.platform == person.platform)) {
+            // Reconnecting an app in Beeper gives all its chats new ids. A saved chat that is gone is found again by name.
+            val now = withTimeoutOrNull(5_000) { chats?.await() }?.getOrNull()
+            if (now == null || now.any { it.roomId == room }) {
+                return ready(command, person, room, person.platform, person.platform?.label ?: "Beeper", person.chatTitle ?: person.nickname)
+            }
+            person = person.copy(roomId = null, chatTitle = null)
         }
         val all = readChats()?.filter { command.canUse(it) } ?: return
         val spoken = command.spoken ?: person?.nickname ?: return pickChat(command, person, emptyList())
