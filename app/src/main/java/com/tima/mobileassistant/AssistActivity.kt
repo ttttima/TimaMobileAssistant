@@ -117,8 +117,15 @@ class AssistActivity : ComponentActivity(), Assistant.Host {
         openedAgain = false
     }
 
+    override fun onStart() {
+        super.onStart()
+        // Over the lock screen Android may never resume this screen, though it is on show.
+        if (keyguard.isKeyguardLocked) assistant.inFront = true
+    }
+
     override fun onPause() {
-        assistant.inFront = false
+        // Over the lock screen Android pauses this screen while it is still on show, so only a dialog of ours stops the countdown.
+        assistant.inFront = keyguard.isKeyguardLocked && away == null && !isFinishing
         super.onPause()
     }
 

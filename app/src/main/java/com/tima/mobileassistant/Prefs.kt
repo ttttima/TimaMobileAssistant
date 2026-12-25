@@ -155,6 +155,7 @@ object PeopleJson {
                 .putOpt("roomId", it.roomId)
                 .putOpt("chatTitle", it.chatTitle)
                 .putOpt("handle", it.handle)
+                .apply { if (it.bot) put("bot", true) }
         }
     ).toString()
 
@@ -178,6 +179,7 @@ object PeopleJson {
                 roomId = item.text("roomId"),
                 chatTitle = item.text("chatTitle"),
                 handle = item.text("handle"),
+                bot = item.optBoolean("bot"),
             )
         }
     }

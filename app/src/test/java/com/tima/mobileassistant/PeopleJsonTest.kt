@@ -34,4 +34,13 @@ class PeopleJsonTest {
         assertEquals(listOf(Person("1", "dziadek")), PeopleJson.decode("""[1,null,{"id":"9"},{"id":"1","nickname":"dziadek"}]"""))
         listOf("", "{}", "[{", "null").forEach { assertEquals(emptyList<Person>(), PeopleJson.decode(it)) }
     }
+
+    @Test fun `bot sign`() {
+        val bot = Person("9", "zosia", bot = true)
+        assertEquals(bot, PeopleJson.decode(PeopleJson.encode(listOf(bot))).single())
+        assertEquals("siema \uD83E\uDD16", bot.signed("siema"))
+        assertEquals("siema \uD83E\uDD16", bot.signed(bot.signed("siema")))
+        assertEquals("siema", Person("1", "tomek").signed("siema"))
+        assertEquals("ok \uD83E\uDD16", MessageStyle.apply(bot.signed("ok")))
+    }
 }

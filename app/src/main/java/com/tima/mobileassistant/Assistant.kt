@@ -396,6 +396,7 @@ class Assistant(private val context: Context, private val host: Host) : Speech.E
             dictate(plan)
             return
         }
+        if (plan is Plan.Message && plan.text != plan.person.signed(plan.text)) return confirm(plan.copy(text = plan.person.signed(plan.text)), sure)
         // Asked for now, so that no dialog interrupts the countdown.
         if (plan is Plan.Message && !allowed(Beeper.SEND, "Can't send without access to Beeper. Allow it and try again")) return
         val confirm = Step.Confirm(plan, if (sure) prefs.countdownSeconds else null)

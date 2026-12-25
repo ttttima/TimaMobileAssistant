@@ -25,6 +25,8 @@ data class Chat(
     val lastActivity: Long,
 )
 
+const val BOT = "\uD83E\uDD16"
+
 data class Person(
     val id: String,
     val nickname: String,
@@ -34,8 +36,13 @@ data class Person(
     val chatTitle: String? = null,
     /** Username in the app of [platform], for calls. */
     val handle: String? = null,
+    /** Every message to this person ends with 🤖. */
+    val bot: Boolean = false,
 ) {
     val names get() = listOf(nickname) + aliases
+
+    /** [text] as it is sent to this person. */
+    fun signed(text: String) = if (bot && text.isNotBlank() && !text.endsWith(BOT)) "$text $BOT" else text
 }
 
 sealed interface Who {

@@ -35,6 +35,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -123,10 +128,11 @@ private data class PersonForm(
     val roomId: String? = null,
     val chatTitle: String? = null,
     val handle: String = "",
+    val bot: Boolean = false,
 ) {
     constructor(person: Person) : this(
         person.id, person.nickname, person.aliases.joinToString(", "),
-        person.platform, person.roomId, person.chatTitle, person.handle.orEmpty(),
+        person.platform, person.roomId, person.chatTitle, person.handle.orEmpty(), person.bot,
     )
 
     /** Keeps what the assistant learned about this person while the form, opened as [before], was open. */
@@ -134,6 +140,7 @@ private data class PersonForm(
         nickname = if (nickname == before.nickname) stored.nickname else nickname,
         aliases = if (aliases == before.aliases) stored.aliases else aliases,
         handle = if (handle == before.handle && platform == before.platform) stored.handle else handle,
+        bot = if (bot == before.bot) stored.bot else bot,
     ).let {
         if (platform != before.platform || roomId != before.roomId || chatTitle != before.chatTitle) it
         else it.copy(platform = stored.platform, roomId = stored.roomId, chatTitle = stored.chatTitle)
@@ -147,16 +154,17 @@ private data class PersonForm(
         roomId = roomId,
         chatTitle = chatTitle,
         handle = Calls.cleanHandle(handle),
+        bot = bot,
     )
 }
 
 private val FormSaver = listSaver<PersonForm?, String?>(
     save = { form ->
         if (form == null) emptyList()
-        else with(form) { listOf(id, nickname, aliases, platform?.name, roomId, chatTitle, handle) }
+        else with(form) { listOf(id, nickname, aliases, platform?.name, roomId, chatTitle, handle, bot.toString()) }
     },
     restore = {
-        PersonForm(it[0]!!, it[1]!!, it[2]!!, it[3]?.let(Platform::valueOf), it[4], it[5], it[6]!!)
+        PersonForm(it[0]!!, it[1]!!, it[2]!!, it[3]?.let(Platform::valueOf), it[4], it[5], it[6]!!, it.getOrNull(7) == "true")
     },
 )
 
@@ -408,11 +416,12 @@ class SettingsActivity : ComponentActivity() {
         if (state.people.isEmpty()) Quiet("Nobody yet. Add the people you message or call most.")
         Column {
             state.people.forEach { person ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(
-                    Modifier.fillMaxWidth()
+                    Modifier.weight(1f)
                         .clickable(onClickLabel = "Edit", role = Role.Button) { onEdit(PersonForm(person)) }
                         .heightIn(min = 48.dp)
-                        .padding(horizontal = 24.dp, vertical = 8.dp),
+                        .padding(start = 24.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                     verticalArrangement = Arrangement.Center,
                 ) {
                     Text(person.nickname, style = MaterialTheme.typography.bodyLarge)
@@ -423,7 +432,24 @@ class SettingsActivity : ComponentActivity() {
                     )
                     Small(if (ways.isEmpty()) "No chat chosen" else ways.joinToString(", "))
                 }
+                // Tapping the robot turns 🤖 at the end of this person's messages on or off.
+                Text(
+                    BOT,
+                    Modifier
+                        .padding(end = 12.dp)
+                        .clip(CircleShape)
+                        .toggleable(person.bot, role = Role.Switch) { on ->
+                            prefs.people.find { it.id == person.id }?.let { prefs.save(it.copy(bot = on)) }
+                            refresh()
+                        }
+                        .semantics { contentDescription = "Add a robot to messages to ${person.nickname}" }
+                        .padding(12.dp)
+                        .alpha(if (person.bot) 1f else 0.25f),
+                    fontSize = 22.sp,
+                )
+                }
             }
+            if (state.people.isNotEmpty()) Quiet("Tap $BOT next to someone to end every message to them with $BOT.")
         }
         OutlinedButton(
             onClick = { onEdit(PersonForm(UUID.randomUUID().toString())) },
