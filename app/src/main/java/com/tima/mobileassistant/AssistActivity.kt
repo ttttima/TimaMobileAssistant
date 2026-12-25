@@ -6,9 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
-import android.net.Uri
 import android.os.Bundle
-import android.provider.ContactsContract
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -18,6 +16,7 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
@@ -45,19 +44,15 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -66,28 +61,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.isShiftPressed
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.util.UUID
 
 /** What the side button opens. The flow itself is in [Assistant]. */
@@ -95,7 +76,7 @@ class AssistActivity : ComponentActivity(), Assistant.Host {
     private lateinit var assistant: Assistant
     private val keyguard by lazy { getSystemService(KeyguardManager::class.java) }
 
-    /** Set while a permission dialog, the contact picker or the unlock screen may cover this one. */
+    /** Set while a permission dialog or the unlock screen may cover this one. */
     private var away: Any? = null
     private var openedAgain = false
     private var look by mutableStateOf(Look.STAR)
@@ -161,30 +142,13 @@ class AssistActivity : ComponentActivity(), Assistant.Host {
 
     override suspend fun allow(permission: String) = ask(ActivityResultContracts.RequestPermission(), permission)
 
-    override suspend fun pickNumber(): Phone? {
-        val pick = Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI)
-        val result = try {
-            ask(ActivityResultContracts.StartActivityForResult(), pick)
-        } catch (_: ActivityNotFoundException) {
-            return null
-        }
-        val uri = result.data?.data ?: return null
-        return withContext(Dispatchers.IO) { runCatching { readPhone(uri) }.getOrNull() }
-    }
-
-    private fun readPhone(uri: Uri): Phone? {
-        val columns = arrayOf(
-            ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
-            ContactsContract.CommonDataKinds.Phone.NUMBER,
-        )
-        return contentResolver.query(uri, columns, null, null, null)?.use {
-            if (it.moveToFirst()) it.getString(1)?.let { number -> Phone(it.getString(0).orEmpty(), number, "") } else null
-        }
-    }
-
-    override fun openApp(packageName: String): Boolean {
-        startActivity(packageManager.getLaunchIntentForPackage(packageName) ?: return false)
-        return true
+    override fun open(intent: Intent): Boolean = try {
+        startActivity(intent)
+        true
+    } catch (_: ActivityNotFoundException) {
+        false
+    } catch (_: SecurityException) {
+        false
     }
 
     override fun openSettings() {
@@ -227,6 +191,7 @@ class AssistActivity : ComponentActivity(), Assistant.Host {
 private fun AssistActivity.Overlay(assistant: Assistant, look: Look, close: () -> Unit) {
     // Starts hidden, so that the star or glow also fades in when the screen opens.
     val shown = remember { MutableTransitionState(false) }
+    val talking = remember { mutableStateOf(true) }
     var cardTop by remember { mutableFloatStateOf(0f) }
     // Without this, a back swipe closes only after its animation, and the countdown could finish first.
     BackHandler { close() }
@@ -263,8 +228,16 @@ private fun AssistActivity.Overlay(assistant: Assistant, look: Look, close: () -
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
-                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.animateContentSize(tween(260)).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     val step = assistant.step
+                    if (assistant.test) {
+                        Text("Test, nothing is sent", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+                    }
+                    // Outside of the step, so that the words stay in place when listening ends.
+                    talking.value = step is Step.Listening || step is Step.Thinking && talking.value
+                    if (talking.value) {
+                        Transcript(assistant.heard, if ((step as? Step.Listening)?.message != null) "Say the message" else "Say who and what")
+                    }
                     key(step) { StepContent(step, assistant, close) }
                 }
             }
@@ -276,19 +249,11 @@ private fun AssistActivity.Overlay(assistant: Assistant, look: Look, close: () -
 private fun ColumnScope.StepContent(step: Step, assistant: Assistant, close: () -> Unit) {
     when (step) {
         is Step.Listening -> {
-            Title(if (assistant.micReady) "Listening" else "Starting…")
-            Body(assistant.heard.ifEmpty { "Say who and what" }, dim = assistant.heard.isEmpty())
-            StartOver(assistant, speak = false)
+            val to = step.message?.let { " for ${it.person.nickname}" }.orEmpty()
+            Text(if (assistant.micReady) "Listening$to" else "Starting…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (step.message == null) StartOver(assistant, speak = false) else Quiet("Cancel", close)
         }
-        is Step.Typing -> {
-            Title("Type a command")
-            Field(step.text, "napisz do tomka że…", "Send") { assistant.submit(step, it) }
-            StartOver(assistant, type = false)
-        }
-        is Step.Thinking -> {
-            Busy("One moment…")
-            if (assistant.heard.isNotEmpty()) Body(assistant.heard, dim = true)
-        }
+        is Step.Thinking -> Busy("One moment…")
         is Step.Pick -> {
             Title(step.title)
             if (step.note.isNotEmpty()) Text(step.note, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -298,11 +263,6 @@ private fun ColumnScope.StepContent(step: Step, assistant: Assistant, close: () 
             StartOver(assistant)
         }
         is Step.Confirm -> Confirm(step, assistant, close)
-        is Step.Edit -> {
-            Title("Message to ${step.plan.person.nickname}")
-            Field(step.plan.text, "What should it say?", "Done") { assistant.finishEdit(step, it) }
-            Quiet("Cancel", close)
-        }
         is Step.Working -> Busy(step.text)
         is Step.Done -> Title(step.text)
         is Step.Failed -> {
@@ -335,7 +295,7 @@ private fun ColumnScope.Confirm(step: Step.Confirm, assistant: Assistant, close:
         is Plan.Call -> {
             Title("Calling ${plan.person.nickname}")
             Text(
-                if (left == null) plan.number else "${plan.number}, in $left s",
+                listOfNotNull(plan.platform.label, plan.chatTitle, left?.let { "in $it s" }).joinToString(", "),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -344,16 +304,15 @@ private fun ColumnScope.Confirm(step: Step.Confirm, assistant: Assistant, close:
         Button({ assistant.confirmNow(step) }, Modifier.heightIn(min = 48.dp)) {
             Text(if (step.plan is Plan.Message) "Send" else "Call now")
         }
-        if (step.plan is Plan.Message) Quiet("Edit") { assistant.edit(step) }
+        if (step.plan is Plan.Message) Quiet("Say it again") { assistant.sayAgain(step) }
         Quiet("Cancel", close)
     }
 }
 
 @Composable
-private fun StartOver(assistant: Assistant, speak: Boolean = true, type: Boolean = true) {
+private fun StartOver(assistant: Assistant, speak: Boolean = true) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         if (speak) Quiet("Speak again") { assistant.listen() }
-        if (type) Quiet("Type") { assistant.type() }
         LANGUAGES.forEach { (code, name) ->
             val chosen = code == assistant.language
             TextButton(
@@ -374,31 +333,6 @@ private fun StartOver(assistant: Assistant, speak: Boolean = true, type: Boolean
 }
 
 @Composable
-private fun Field(initial: String, hint: String, button: String, onDone: (String) -> Unit) {
-    var value by remember { mutableStateOf(TextFieldValue(initial, TextRange(initial.length))) }
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
-    OutlinedTextField(
-        value = value,
-        onValueChange = { value = it },
-        // A hardware Enter would otherwise only add a line.
-        modifier = Modifier.fillMaxWidth().focusRequester(focus).onPreviewKeyEvent { event ->
-            val enter = (event.key == Key.Enter || event.key == Key.NumPadEnter) && !event.isShiftPressed
-            if (enter && event.type == KeyEventType.KeyDown && value.text.isNotBlank()) onDone(value.text)
-            enter
-        },
-        placeholder = { Text(hint) },
-        maxLines = 5,
-        keyboardOptions = KeyboardOptions(
-            capitalization = KeyboardCapitalization.None,
-            imeAction = if (button == "Send") ImeAction.Send else ImeAction.Done,
-        ),
-        keyboardActions = KeyboardActions { onDone(value.text) },
-    )
-    Button({ onDone(value.text) }, Modifier.heightIn(min = 48.dp), enabled = value.text.isNotBlank()) { Text(button) }
-}
-
-@Composable
 private fun Choice(option: Option, onClick: () -> Unit) {
     Column(
         Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 56.dp).padding(vertical = 8.dp),
@@ -416,10 +350,9 @@ private fun Title(text: String) = Text(text, style = MaterialTheme.typography.ti
 
 /** Long texts scroll, so that the buttons below always stay on screen. */
 @Composable
-private fun ColumnScope.Body(text: String, dim: Boolean = false) = Text(
+private fun ColumnScope.Body(text: String) = Text(
     text,
     Modifier.weight(1f, fill = false).heightIn(max = 240.dp).verticalScroll(rememberScrollState()),
-    color = if (dim) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
     style = MaterialTheme.typography.bodyLarge,
 )
 

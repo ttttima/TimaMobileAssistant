@@ -7,7 +7,7 @@ import org.junit.Test
 class PeopleJsonTest {
     private val full = Person(
         id = "1", nickname = "tomek", aliases = listOf("tomasz", "tomcio"), platform = Platform.MESSENGER,
-        roomId = "!room:example", chatTitle = "Tomek \"T\"", number = "+48 000 000 000",
+        roomId = "!room:example", chatTitle = "Tomek \"T\"", handle = "tomek.t",
     )
 
     @Test fun roundTrip() {

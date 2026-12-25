@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">TimaMobileAssistant</string>
+    <string name="call_service_summary">Presses the call button in Messenger, Instagram and Telegram</string>
+    <string name="call_service_description">When you ask for a call, this app opens the chat, checks the name at the top and presses the call button. It only looks at Messenger, Instagram and Telegram, only for a few seconds after you ask, and nothing it sees is saved or sent.</string>
     <color name="onyx">#131316</color>
     <color name="accent_low">#0A5A67</color>
     <style name="Theme.Setup" parent="android:Theme.Material.NoActionBar">

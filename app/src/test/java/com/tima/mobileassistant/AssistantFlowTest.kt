@@ -2,7 +2,6 @@ package com.tima.mobileassistant
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -78,12 +77,6 @@ class AssistantFlowTest {
     @Test fun `an unknown name is remembered in its basic form`() {
         val new = linked(null, "Tomkowi", chat.copy(title = "Tomek Nowak"), emptyList())
         assertEquals(listOf("Tomek Nowak", "Tomek"), new.names)
-    }
-
-    @Test fun `a number is remembered and the chat link kept`() {
-        val old = tomek.copy(roomId = "room1")
-        assertEquals(old.copy(number = "1"), numbered(old, "tomek", Phone("Tomek", "1", ""), listOf(old)))
-        assertNull(numbered(null, "kaja", Phone("Kaja", "2", ""), listOf(old)).roomId)
     }
 
     @Test fun `a name is not added twice`() = assertEquals(tomek, tomek.withAlias("Tomek"))

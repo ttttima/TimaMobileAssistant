@@ -1,12 +1,12 @@
 # TimaMobileAssistant
 
-A small Android assistant that sends messages and makes calls. Hold the side button, then say or type
-what you want. It works over any app and on the lock screen.
+A small Android assistant that sends messages and makes calls. Hold the side button, then say
+what you want. What you say appears letter by letter as you speak. It works over any app and on the lock screen.
 
 - "napisz do Tomka że się spóźnię" sends `spoznie sie` to Tomek
 - "spytaj Basię czy przyjdzie" sends `przyjdziesz?` to Basia
 - "napisz do niego na instagramie siema" writes to the last person, on Instagram
-- "zadzwoń do Tomka" or "call Tomek" starts a normal phone call
+- "zadzwoń do Tomka" or "call Tomek" starts a call in the app you chat with them on: Messenger, Instagram or Telegram
 
 Messages go through the [Beeper](https://www.beeper.com) app on the same phone. There is no server.
 
@@ -32,10 +32,11 @@ Later versions are offered inside the app, under **Updates**.
 - **Never twice.** Each confirmation sends once. A failed message is not repeated.
 - **Polish name endings** work by themselves: Tomek, Tomka, Tomkowi, Tomkiem.
 - **One message style.** Always Polish, lowercase, without commas, full stops or Polish letters. It is set in `MessageStyle` in `Rules.kt`.
-- **Locked phone.** Saved people can be messaged and called without unlocking, so anyone holding the phone can do that too.
-  New people, chat lists and contacts need unlocking.
+- **Locked phone.** Saved people can be messaged without unlocking, so anyone holding the phone can do that too.
+  New people, chat lists and calls need unlocking.
 - **"Sent through Beeper"** means that Beeper accepted the message. Beeper doesn't report delivery to other apps.
-- **Calls** are normal phone calls. Messenger or Instagram calls aren't supported.
+- **Test and Real.** Settings has a switch. Test does everything, opens the chat and finds the call button, but sends nothing and presses nothing. It starts on Test.
+- **Calls** happen in Messenger, Instagram or Telegram, never as phone calls. None of these apps lets other apps start a call, so the app opens the chat, checks the name at the top and presses the call button. That needs the app turned on under Accessibility. Instagram also needs the person's username, entered under People.
 
 ## AI
 
@@ -45,9 +46,9 @@ Anthropic (Claude Haiku 5.5). Without a key the app says so.
 
 ## Privacy
 
-People, numbers and chat links stay on the phone and are excluded from backups. The API key is encrypted with the
+People and chat links stay on the phone and are excluded from backups. The API key is encrypted with the
 Android Keystore. Speech is handled by the speech service chosen in the settings, normally Google's.
-Message texts, names and numbers are never logged.
+Message texts and names are never logged.
 
 ## Build
 
@@ -57,7 +58,7 @@ You need the Android SDK and JDK 17 or newer.
 ./gradlew testDebugUnitTest assembleDebug
 ```
 
-Debug builds are in **practice mode**: everything works, but nothing is sent and nobody is called.
+Debug builds always stay in Test mode.
 
 To publish a version, put the signing key's details in the git-ignored `keystore.properties`
 (`scripts/make-signing-key.sh` makes one), push, and run:
@@ -72,7 +73,8 @@ bash scripts/release.sh v1.2.3 notes.md
 | `Assistant.kt` | The flow from words to a sent message or a call |
 | `Rules.kt` | Commands, name endings, choosing a chat, message style |
 | `Claude.kt` | The AI for what the rules can't settle |
-| `Beeper.kt`, `Phone.kt`, `Speech.kt` | Messages, calls, speech |
+| `Beeper.kt`, `Calls.kt`, `Speech.kt` | Messages, calls in the chat apps, speech |
+| `Transcript.kt` | The words appearing while you speak |
 | `Star.kt`, `Frost.kt`, `Aura.kt`, `Theme.kt` | Looks |
 | `SettingsActivity.kt`, `Prefs.kt` | Settings and storage |
 | `update/` | In-app updates from GitHub releases |

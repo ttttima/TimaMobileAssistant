@@ -9,14 +9,12 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
-import android.provider.ContactsContract
 import android.provider.Settings
 import android.text.format.DateUtils
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -59,7 +57,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -77,7 +74,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.tima.mobileassistant.update.UpdateBanner
 import com.tima.mobileassistant.update.UpdateSettings
@@ -95,18 +91,18 @@ private data class PersonForm(
     val platform: Platform? = null,
     val roomId: String? = null,
     val chatTitle: String? = null,
-    val number: String? = null,
+    val handle: String = "",
 ) {
     constructor(person: Person) : this(
         person.id, person.nickname, person.aliases.joinToString(", "),
-        person.platform, person.roomId, person.chatTitle, person.number,
+        person.platform, person.roomId, person.chatTitle, person.handle.orEmpty(),
     )
 
     /** Keeps what the assistant learned about this person while the form, opened as [before], was open. */
     fun over(before: PersonForm, stored: PersonForm) = copy(
         nickname = if (nickname == before.nickname) stored.nickname else nickname,
         aliases = if (aliases == before.aliases) stored.aliases else aliases,
-        number = if (number == before.number) stored.number else number,
+        handle = if (handle == before.handle && platform == before.platform) stored.handle else handle,
     ).let {
         if (platform != before.platform || roomId != before.roomId || chatTitle != before.chatTitle) it
         else it.copy(platform = stored.platform, roomId = stored.roomId, chatTitle = stored.chatTitle)
@@ -119,17 +115,17 @@ private data class PersonForm(
         platform = platform,
         roomId = roomId,
         chatTitle = chatTitle,
-        number = number,
+        handle = Calls.cleanHandle(handle),
     )
 }
 
 private val FormSaver = listSaver<PersonForm?, String?>(
     save = { form ->
         if (form == null) emptyList()
-        else with(form) { listOf(id, nickname, aliases, platform?.name, roomId, chatTitle, number) }
+        else with(form) { listOf(id, nickname, aliases, platform?.name, roomId, chatTitle, handle) }
     },
     restore = {
-        PersonForm(it[0]!!, it[1]!!, it[2]!!, it[3]?.let(Platform::valueOf), it[4], it[5], it[6])
+        PersonForm(it[0]!!, it[1]!!, it[2]!!, it[3]?.let(Platform::valueOf), it[4], it[5], it[6]!!)
     },
 )
 
@@ -139,7 +135,8 @@ class SettingsActivity : ComponentActivity() {
         val hasMic: Boolean = false,
         val beeperInstalled: Boolean = false,
         val hasBeeper: Boolean = false,
-        val hasPhone: Boolean = false,
+        val hasCalls: Boolean = false,
+        val test: Boolean = true,
         val people: List<Person> = emptyList(),
         val language: String = "",
         val services: List<SpeechService> = emptyList(),
@@ -147,7 +144,7 @@ class SettingsActivity : ComponentActivity() {
         val countdown: Int = 1,
         val look: Look = Look.STAR,
     ) {
-        val ready get() = isAssistant && hasMic && hasBeeper && hasPhone
+        val ready get() = isAssistant && hasMic && hasBeeper && hasCalls
     }
 
     private var state by mutableStateOf(State())
@@ -199,7 +196,8 @@ class SettingsActivity : ComponentActivity() {
             hasMic = has(Manifest.permission.RECORD_AUDIO),
             beeperInstalled = Beeper.isInstalled(this),
             hasBeeper = Beeper.isInstalled(this) && has(Beeper.READ) && has(Beeper.SEND),
-            hasPhone = has(Manifest.permission.CALL_PHONE) && has(Manifest.permission.READ_CONTACTS),
+            hasCalls = CallService.isOn(this),
+            test = prefs.testMode,
             people = prefs.people,
             language = prefs.language,
             services = speechServices(this),
@@ -271,6 +269,7 @@ class SettingsActivity : ComponentActivity() {
                         platform = Platform.of(chat.protocol),
                         roomId = chat.roomId,
                         chatTitle = chat.title,
+                        handle = current.handle.takeIf { Platform.of(chat.protocol) == current.platform }.orEmpty(),
                     )
                     choosingChat = false
                 },
@@ -305,9 +304,6 @@ class SettingsActivity : ComponentActivity() {
         ) {
             Column(Modifier.padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Title("Settings")
-                if (BuildConfig.DEBUG) {
-                    Text("Practice mode: nothing is sent and nobody is called", color = MaterialTheme.colorScheme.primary)
-                }
             }
             // A practice build has no version of its own to compare.
             if (!BuildConfig.DEBUG) {
@@ -316,6 +312,7 @@ class SettingsActivity : ComponentActivity() {
                 // "Check for updates" is at the bottom and its find appears up here.
                 LaunchedEffect(update is UpdateState.Available) { if (update is UpdateState.Available) scroll.animateScrollTo(0) }
             }
+            Mode()
             if (!state.ready) Setup()
             People(onEdit)
             Language()
@@ -324,6 +321,20 @@ class SettingsActivity : ComponentActivity() {
             ApiKey()
             if (!BuildConfig.DEBUG) Section("Updates") { UpdateSettings(Modifier.padding(horizontal = 8.dp)) }
         }
+    }
+
+    @Composable
+    private fun Mode() = Section("Mode") {
+        Column(Modifier.selectableGroup()) {
+            Choice("Test", "Does everything, but doesn't send the message or press call", selected = state.test) { setTest(true) }
+            if (!BuildConfig.DEBUG) Choice("Real", "Sends messages and starts calls", selected = !state.test) { setTest(false) }
+        }
+        if (BuildConfig.DEBUG) Quiet("This is a practice build, so it always stays on Test.")
+    }
+
+    private fun setTest(on: Boolean) {
+        prefs.testMode = on
+        state = state.copy(test = on)
     }
 
     @Composable
@@ -355,10 +366,16 @@ class SettingsActivity : ComponentActivity() {
                 ask(Beeper.READ, Beeper.SEND)
             }
         }
-        if (!state.hasPhone) {
-            Step("Allow calls and contacts, so the app can call people by name.", "Allow calls and contacts") {
-                ask(Manifest.permission.CALL_PHONE, Manifest.permission.READ_CONTACTS)
-            }
+        if (!state.hasCalls) {
+            Step(
+                "Turn on TimaMobileAssistant under Accessibility, so it can press the call button in Messenger, Instagram and Telegram. " +
+                    "If Android blocks it, open App info, tap the three dots and Allow restricted settings.",
+                "Open Accessibility",
+            ) { open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+            TextButton(
+                { open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))) },
+                Modifier.padding(horizontal = 12.dp),
+            ) { Text("App info") }
         }
     }
 
@@ -378,9 +395,9 @@ class SettingsActivity : ComponentActivity() {
                     val ways = listOfNotNull(
                         person.platform?.label,
                         person.chatTitle?.takeIf { it.isNotBlank() },
-                        person.number,
+                        person.handle?.let { "@$it" },
                     )
-                    Small(if (ways.isEmpty()) "No chat or phone number chosen" else ways.joinToString(", "))
+                    Small(if (ways.isEmpty()) "No chat chosen" else ways.joinToString(", "))
                 }
             }
         }
@@ -403,7 +420,7 @@ class SettingsActivity : ComponentActivity() {
         }
         val service = state.service
         if (service == null) {
-            Quiet("No speech service found. Install Speech Services by Google to talk to the app. Typing still works.")
+            Quiet("No speech service found. Install Speech Services by Google to talk to the app.")
         } else if (state.services.size > 1) {
             Column {
                 Column(
@@ -527,18 +544,7 @@ private fun PersonEditor(
     onDelete: () -> Unit,
     onCancel: () -> Unit,
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
-    var numberError by rememberSaveable { mutableStateOf<String?>(null) }
-    val pickNumber = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        val uri = result.data?.data ?: return@rememberLauncherForActivityResult
-        scope.launch {
-            val number = withContext(Dispatchers.IO) { readNumber(context, uri) }
-            if (number == null) numberError = "That number couldn't be read. Try another one."
-            else update { copy(number = number) }
-        }
-    }
     val duplicate = remember(form.nickname, form.aliases, others) {
         val taken = others.flatMap { it.names }.map(Names::normalize).toSet()
         form.toPerson().names.find { it.isNotEmpty() && Names.normalize(it) in taken }
@@ -584,7 +590,7 @@ private fun PersonEditor(
                     FilterChip(
                         selected = selected,
                         // A chat belongs to one app, so it goes when the app changes.
-                        onClick = { update { copy(platform = platform.takeUnless { selected }, roomId = null, chatTitle = null) } },
+                        onClick = { update { copy(platform = platform.takeUnless { selected }, roomId = null, chatTitle = null, handle = "") } },
                         label = { Text(platform.label) },
                     )
                 }
@@ -598,21 +604,22 @@ private fun PersonEditor(
             onChoose = onChooseChat,
             onClear = { update { copy(roomId = null, chatTitle = null) } },
         )
-        Picked(
-            title = "Phone number",
-            value = form.number,
-            choose = "Choose from contacts",
-            onChoose = {
-                numberError = null
-                try {
-                    pickNumber.launch(Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI))
-                } catch (_: ActivityNotFoundException) {
-                    numberError = "No contacts app found on this phone."
-                }
-            },
-            onClear = { update { copy(number = null) } },
-            error = numberError,
-        )
+        if (form.platform == Platform.INSTAGRAM || form.platform == Platform.MESSENGER) {
+            OutlinedTextField(
+                value = form.handle,
+                onValueChange = { update { copy(handle = it) } },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("${form.platform.label} username") },
+                supportingText = {
+                    Text(
+                        if (form.platform == Platform.INSTAGRAM) "Needed for calls. The name after @ on their profile."
+                        else "Only needed if calls can't find the chat. The last part of their m.me or profile link."
+                    )
+                },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Done),
+            )
+        }
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (form.nickname.isBlank()) Small("Enter a nickname to save.")
@@ -746,13 +753,6 @@ private fun chatsFor(form: PersonForm, all: List<Chat>): List<Chat> {
     return (best + similar + chats).distinctBy { it.roomId }
 }
 
-/** The picker lets us read just the picked row, even without the contacts permission. */
-private fun readNumber(context: Context, uri: Uri): String? = runCatching {
-    context.contentResolver
-        .query(uri, arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER), null, null, null)
-        ?.use { if (it.moveToFirst()) it.getString(0) else null }
-}.getOrNull()?.takeIf { it.isNotBlank() }
-
 @Composable
 private fun Title(text: String) =
     Text(text, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
@@ -814,7 +814,7 @@ private fun Choice(label: String, detail: String? = null, selected: Boolean, onC
     }
 }
 
-/** Something chosen elsewhere: a chat or a phone number. */
+/** Something chosen elsewhere. */
 @Composable
 private fun Picked(
     title: String,
@@ -822,12 +822,10 @@ private fun Picked(
     choose: String,
     onChoose: () -> Unit,
     onClear: () -> Unit,
-    error: String? = null,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Heading(title)
         if (value == null) Small("Not chosen") else Text(value)
-        if (error != null) Text(error, color = MaterialTheme.colorScheme.error)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = onChoose) { Text(choose) }
             if (value != null) {

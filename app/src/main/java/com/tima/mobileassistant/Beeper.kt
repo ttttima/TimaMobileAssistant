@@ -11,6 +11,7 @@ object Beeper {
     const val READ = "com.beeper.android.permission.READ_PERMISSION"
     const val SEND = "com.beeper.android.permission.SEND_PERMISSION"
     private val CHATS: Uri = Uri.parse("content://com.beeper.api/chats")
+    private val CONTACTS: Uri = Uri.parse("content://com.beeper.api/contacts")
     private val MESSAGES: Uri = Uri.parse("content://com.beeper.api/messages")
 
     fun isInstalled(context: Context) = try {
@@ -54,15 +55,27 @@ object Beeper {
         }
     }
 
+    /** Blocking, call off the main thread. The other person's id in their own app, or null when Beeper doesn't tell. */
+    fun networkId(context: Context, roomId: String): String? = runCatching {
+        val uri = CONTACTS.buildUpon().appendQueryParameter("roomIds", roomId).build()
+        context.contentResolver.query(uri, null, null, null, null)?.use {
+            val id = it.getColumnIndexOrThrow("id")
+            val me = it.getColumnIndexOrThrow("itsMe")
+            buildSet {
+                while (it.moveToNext()) if (it.getString(me).orEmpty().lowercase() !in setOf("1", "true")) add(it.getString(id).orEmpty())
+            }
+        }?.singleOrNull()?.let(Calls::numberIn)
+    }.getOrNull()
+
     /** Blocking, call off the main thread. Tries once: a repeat could send the message twice. */
-    fun send(context: Context, roomId: String, text: String): Result<Unit> = runCatching {
+    fun send(context: Context, roomId: String, text: String, test: Boolean): Result<Unit> = runCatching {
         check(isInstalled(context)) { "Beeper isn't installed" }
         check(context.checkSelfPermission(SEND) == PackageManager.PERMISSION_GRANTED) {
             "Beeper send permission is missing. Allow it in the app"
         }
         val message = MessageStyle.apply(text)
         check(message.isNotBlank()) { "The message is empty" }
-        if (BuildConfig.DEBUG) return@runCatching
+        if (test || BuildConfig.DEBUG) return@runCatching
 
         val uri = MESSAGES.buildUpon()
             .appendQueryParameter("roomId", roomId)

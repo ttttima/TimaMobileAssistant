@@ -2,8 +2,8 @@ package com.tima.mobileassistant
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.text.format.DateUtils
-import android.widget.Toast
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -36,20 +36,26 @@ sealed interface Plan {
         val text: String,
     ) : Plan
 
-    data class Call(override val person: Person, val number: String) : Plan
+    data class Call(
+        override val person: Person,
+        val roomId: String,
+        val platform: Platform,
+        val chatTitle: String,
+        /** Found out just before the countdown. */
+        val route: CallRoute? = null,
+    ) : Plan
 }
 
 /** Compared by identity: a tap only counts for the step it was made on. */
 sealed class Step {
-    class Listening : Step()
-    class Typing(val text: String) : Step()
+    /** With [message] only its text is being said again. */
+    class Listening(val message: Plan.Message? = null) : Step()
     class Thinking : Step()
     class Pick(val title: String, val note: String, val options: List<Option>) : Step()
     class Confirm(val plan: Plan, seconds: Int?) : Step() {
         /** Null: waits for a tap. */
         var secondsLeft by mutableStateOf(seconds)
     }
-    class Edit(val plan: Plan.Message) : Step()
     class Working(val text: String) : Step()
     class Done(val text: String) : Step()
     class Failed(val text: String, val options: List<Option> = emptyList()) : Step()
@@ -63,9 +69,8 @@ class Assistant(private val context: Context, private val host: Host) : Speech.E
         suspend fun unlock(): Boolean
         fun has(permission: String): Boolean
         suspend fun allow(permission: String): Boolean
-        suspend fun pickNumber(): Phone?
-        /** False when the app isn't installed. */
-        fun openApp(packageName: String): Boolean
+        /** False when no app takes it. */
+        fun open(intent: Intent): Boolean
         fun openSettings()
         fun close()
     }
@@ -79,6 +84,10 @@ class Assistant(private val context: Context, private val host: Host) : Speech.E
     var level by mutableFloatStateOf(0f)
         private set
     var language by mutableStateOf("")
+        private set
+
+    /** Nothing is sent and no call button is pressed. */
+    var test by mutableStateOf(true)
         private set
 
     /** The countdown only runs while the screen is in front. */
@@ -98,10 +107,13 @@ class Assistant(private val context: Context, private val host: Host) : Speech.E
 
     init {
         language = prefs.language
+        test = prefs.testMode
     }
 
     fun begin() {
         stopped = false
+        test = prefs.testMode
+        CallService.cancel()
         loadChats()
         listen()
     }
@@ -122,7 +134,7 @@ class Assistant(private val context: Context, private val host: Host) : Speech.E
     fun listen() {
         heard = ""
         go(Step.Listening()) {
-            if (!allowed(Manifest.permission.RECORD_AUDIO, "Can't hear you without the microphone. Allow it, or type")) return@go
+            if (!allowed(Manifest.permission.RECORD_AUDIO, "Can't hear you without the microphone. Allow it and try again")) return@go
             val names = io { prefs.people }.flatMap { it.names }
             speech.start(language, names)
         }
@@ -134,23 +146,22 @@ class Assistant(private val context: Context, private val host: Host) : Speech.E
         listen()
     }
 
-    fun type() = go(Step.Typing(heard)) {}
+    fun sayAgain(from: Step.Confirm) {
+        if (isCurrent(from) && from.plan is Plan.Message) dictate(from.plan)
+    }
 
-    fun submit(from: Step, text: String) {
-        if (isCurrent(from) && text.isNotBlank()) handle(listOf(text.trim()))
+    /** Asks only for the text of a message. Always in Polish, like every message. */
+    private fun dictate(plan: Plan.Message) {
+        heard = ""
+        go(Step.Listening(plan)) {
+            if (allowed(Manifest.permission.RECORD_AUDIO, "Can't hear you without the microphone. Allow it and try again")) {
+                speech.start("pl-PL", emptyList())
+            }
+        }
     }
 
     fun choose(from: Step, option: Option) {
         if (isCurrent(from)) option.action()
-    }
-
-    fun edit(from: Step.Confirm) {
-        if (isCurrent(from) && from.plan is Plan.Message) go(Step.Edit(from.plan)) {}
-    }
-
-    fun finishEdit(from: Step.Edit, text: String) {
-        val styled = MessageStyle.apply(text)
-        if (isCurrent(from) && styled.isNotBlank()) go { confirm(from.plan.copy(text = styled), sure = true) }
     }
 
     fun confirmNow(from: Step.Confirm) {
@@ -159,9 +170,17 @@ class Assistant(private val context: Context, private val host: Host) : Speech.E
 
     override fun onListening() { micReady = true }
     override fun onText(text: String) { heard = text }
-    override fun onFinal(alternatives: List<String>) = handle(alternatives)
+    override fun onFinal(alternatives: List<String>) {
+        val message = (step as? Step.Listening)?.message ?: return handle(alternatives)
+        heard = alternatives.first()
+        go { confirm(message.copy(text = MessageStyle.apply(heard)), sure = true) }
+    }
     override fun onLevel(level: Float) { this.level = level }
-    override fun onSpeechError(message: String) = go { step = Step.Failed(message) }
+    override fun onSpeechError(message: String) {
+        val dictated = (step as? Step.Listening)?.message
+        val again = dictated?.let { listOf(Option("Say the message again") { dictate(it) }) }
+        go { step = Step.Failed(message, again.orEmpty()) }
+    }
 
     private fun isCurrent(from: Step) = step === from && !stopped
 
@@ -215,108 +234,128 @@ class Assistant(private val context: Context, private val host: Host) : Speech.E
     }
 
     private suspend fun run(command: Command) {
-        val who = when (command) {
-            is Command.Message -> command.who
-            is Command.Call -> {
-                if (command.app != null) return appCall(command, command.app)
-                command.who
-            }
-            Command.Unknown -> return
+        if (command !is Command.Contact) return
+        val app = command.platform
+        if (command is Command.Call && app != null && app !in Calls.PLATFORMS) {
+            step = Step.Failed("${app.label} calls aren't supported. Messenger, Instagram and Telegram are")
+            return
         }
         val people = io { prefs.people }
-        when (who) {
+        when (val who = command.who) {
             Who.Last -> {
                 val last = prefs.lastPersonId
                 val person = people.find { it.id == last }
-                if (person == null) askWho(command, people) else continueWith(command, person)
+                if (person == null) askWho(command, people) else reach(command, person)
             }
             is Who.Named -> {
                 val matches = Matching.people(who.spoken, people)
                 if (matches.size > 1) {
                     step = Step.Pick("Which ${who.spoken}?", "", matches.map { personOption(command, it) })
                 } else {
-                    continueWith(command, matches.firstOrNull())
+                    reach(command, matches.firstOrNull())
                 }
             }
         }
     }
 
-    private suspend fun continueWith(command: Command, person: Person?) = when (command) {
-        is Command.Message -> message(command, person)
-        is Command.Call -> call(command, person)
-        Command.Unknown -> Unit
-    }
-
     /** [learn] is a so far unknown name that this person is from now on known by. */
-    private fun personOption(command: Command, person: Person, learn: String? = null) =
+    private fun personOption(command: Command.Contact, person: Person, learn: String? = null) =
         Option(person.nickname, person.platform?.label.orEmpty()) {
             go {
                 val picked = person.withAlias(basicForm(learn, person.chatTitle.orEmpty()))
                 if (picked != person) io { prefs.save(picked) }
-                continueWith(command, picked)
+                reach(command, picked)
             }
         }
 
     /** "Him" or "her" with nobody to refer to. */
-    private suspend fun askWho(command: Command, people: List<Person>) {
+    private suspend fun askWho(command: Command.Contact, people: List<Person>) {
         val saved = people.map { personOption(command, it) }
-        val other = Option("Someone else") { go { if (command is Command.Message) pickChat(command, null, emptyList()) else pickContact(null, null) } }
-        if (saved.isEmpty() && command is Command.Message) return pickChat(command, null, emptyList())
+        val other = Option("Someone else") { go { pickChat(command, null, emptyList()) } }
+        if (saved.isEmpty()) return pickChat(command, null, emptyList())
         if (unlocked("Unlock the phone to choose a person")) step = Step.Pick("Who do you mean?", "", saved + other)
     }
 
-    private suspend fun message(command: Command.Message, person: Person?) {
-        val draft = command.draft ?: return
+    /** Finds the chat to write to or call in. */
+    private suspend fun reach(command: Command.Contact, person: Person?) {
+        if (command is Command.Message && command.draft == null) return
         if (!Beeper.isInstalled(context)) {
             step = Step.Failed("Beeper isn't installed. Install it and sign in, then try again")
             return
         }
         if (person?.roomId != null && (command.platform == null || command.platform == person.platform)) {
-            val app = person.platform?.label ?: "Beeper"
-            val plan = Plan.Message(person, person.roomId, app, person.chatTitle ?: person.nickname, MessageStyle.apply(draft.text))
-            return confirm(plan, draft.sure)
+            return ready(command, person, person.roomId, person.platform, person.platform?.label ?: "Beeper", person.chatTitle ?: person.nickname)
         }
-        val all = readChats() ?: return
+        val all = readChats()?.filter { command.canUse(it) } ?: return
         val spoken = command.spoken ?: person?.nickname ?: return pickChat(command, person, emptyList())
         val match = withContext(Dispatchers.Default) {
             Matching.chat(spoken, person, command.platform, all, System.currentTimeMillis())
         }
         when (match) {
             // While locked, only saved people can be reached. Guessing names must not reveal chats.
-            is ChatMatch.Found -> if (person != null || unlocked("Unlock the phone to message someone new")) {
-                confirm(planFor(command, person, match.chat, draft), draft.sure)
+            is ChatMatch.Found -> if (person != null || unlocked("Unlock the phone to reach someone new")) {
+                ready(command, linked(person, command.spoken, match.chat, io { prefs.people }), match.chat)
             }
             is ChatMatch.Unsure -> pickChat(command, person, match.options)
         }
     }
 
-    private suspend fun planFor(command: Command.Message, person: Person?, chat: Chat, draft: Draft) = Plan.Message(
-        linked(person, command.spoken, chat, io { prefs.people }),
-        chat.roomId,
-        chat.app,
-        chat.title,
-        MessageStyle.apply(draft.text),
-    )
+    private suspend fun ready(command: Command.Contact, person: Person, chat: Chat) =
+        ready(command, person, chat.roomId, Platform.of(chat.protocol), chat.app, chat.title)
 
-    private suspend fun pickChat(command: Command.Message, person: Person?, likely: List<Chat>) {
-        val draft = command.draft ?: return
-        val all = readChats() ?: return
+    private suspend fun ready(command: Command.Contact, person: Person, roomId: String, platform: Platform?, app: String, title: String) {
+        when (command) {
+            is Command.Message -> command.draft?.let { confirm(Plan.Message(person, roomId, app, title, MessageStyle.apply(it.text)), it.sure) }
+            is Command.Call ->
+                if (platform in Calls.PLATFORMS) call(Plan.Call(person, roomId, platform!!, title))
+                else step = Step.Failed("$app calls aren't supported. Say which app, for example \"zadzwoń do ${person.nickname} na telegramie\"")
+        }
+    }
+
+    private suspend fun call(plan: Plan.Call) {
+        val app = plan.platform.label
+        if (!Calls.isInstalled(context, plan.platform)) {
+            step = Step.Failed("$app isn't installed on this phone")
+            return
+        }
+        // The other apps can't be used over the lock screen.
+        if (!unlocked("Unlock the phone to call in $app")) return
+        val route = io { Calls.route(context, plan) }
+        when {
+            route == null -> step = Step.Failed(
+                "Can't find ${plan.person.nickname} in $app. " +
+                    if (plan.platform == Platform.TELEGRAM) "Beeper didn't say who it is in Telegram"
+                    else "Open this person in settings, choose $app and add their username",
+                listOf(Option("Open settings") { openSettings() }),
+            )
+            !CallService.ready -> step = Step.Failed(
+                if (CallService.isOn(context)) "The calls service is still starting. Try again in a moment"
+                else "To press the call button in $app, this app has to be on under Accessibility",
+                listOf(tryAgain(), Option("Open settings") { openSettings() }),
+            )
+            else -> confirm(plan.copy(route = route), sure = true)
+        }
+    }
+
+    private suspend fun pickChat(command: Command.Contact, person: Person?, likely: List<Chat>) {
+        val all = readChats()?.filter { command.canUse(it) } ?: return
         if (!unlocked("Unlock the phone to choose from your chats")) return
-        val direct = all.filter { it.oneToOne && (command.platform == null || command.platform.matches(it.protocol)) }
+        val app = command.platform
+        val direct = all.filter { it.oneToOne && (app == null || app.matches(it.protocol)) }
         val others = direct.filter { chat -> likely.none { it.roomId == chat.roomId } }.sortedByDescending { it.lastActivity }
         fun options(chats: List<Chat>) = chats.map { chat ->
             Option(chat.title.ifBlank { "(no name)" }, chat.describe()) {
                 go {
-                    val plan = planFor(command, person, chat, draft)
-                    io { prefs.save(plan.person) }
-                    confirm(plan, draft.sure)
+                    val chosen = linked(person, command.spoken, chat, io { prefs.people })
+                    io { prefs.save(chosen) }
+                    ready(command, chosen, chat)
                 }
             }
         }
         val people = if (person == null) io { prefs.people }.map { personOption(command, it, learn = command.spoken) } else emptyList()
         val options = options(likely) + people + options(others)
         if (options.isEmpty()) {
-            step = Step.Failed("No direct chats${command.platform?.let { " on ${it.label}" }.orEmpty()} found in Beeper. Open Beeper and check that the app is connected")
+            step = Step.Failed("No direct chats${app?.let { " on ${it.label}" }.orEmpty()} found in Beeper. Open Beeper and check that the app is connected")
             return
         }
         val name = person?.nickname ?: command.spoken
@@ -326,7 +365,7 @@ class Assistant(private val context: Context, private val host: Host) : Speech.E
             else -> "Not sure which $name"
         }
         val remembered = if (person?.roomId == null) " Your choice will be remembered." else ""
-        step = Step.Pick(title, "Nothing is sent yet.$remembered", options)
+        step = Step.Pick(title, (if (command is Command.Call) "Nobody is called yet." else "Nothing is sent yet.") + remembered, options)
     }
 
     private suspend fun readChats(): List<Chat>? {
@@ -341,76 +380,14 @@ class Assistant(private val context: Context, private val host: Host) : Speech.E
         return null
     }
 
-    private fun appCall(command: Command.Call, app: Platform) {
-        val open = app.packageName?.let { name ->
-            Option("Open ${app.label}") {
-                go {
-                    if (unlocked("Unlock the phone to open ${app.label}")) {
-                        if (host.openApp(name)) host.close() else step = Step.Failed("${app.label} isn't installed")
-                    }
-                }
-            }
-        }
-        val normal = Option("Normal call") { go { run(command.copy(app = null)) } }
-        step = Step.Failed("${app.label} calls aren't supported", listOfNotNull(open, normal))
-    }
-
-    private suspend fun call(command: Command.Call, person: Person?) {
-        val spoken = (command.who as? Who.Named)?.spoken
-        if (person?.number != null) return confirm(Plan.Call(person, person.number), sure = true)
-        val names = (listOfNotNull(spoken) + person?.names.orEmpty()).distinct()
-        val who = person?.nickname ?: spoken ?: return pickContact(null, null)
-        val fromContacts = Option("Choose from contacts") { go { pickContact(person, spoken) } }
-
-        if (!host.has(Manifest.permission.READ_CONTACTS)) {
-            if (!unlocked("Unlock the phone to find $who in your contacts")) return
-            if (!host.allow(Manifest.permission.READ_CONTACTS)) {
-                step = Step.Failed("Can't look up $who without access to contacts", listOf(fromContacts, tryAgain()))
-                return
-            }
-        }
-        val phones = io { PhoneCalls.numbers(context).map { Matching.phones(names, it) } }.getOrElse {
-            step = Step.Failed(it.message ?: "Couldn't read your contacts. Try again", listOf(fromContacts))
-            return
-        }
-        when (phones.size) {
-            0 -> step = Step.Failed("No number found for $who", listOf(fromContacts))
-            1 -> if (person != null || unlocked("Unlock the phone to call someone new")) confirm(Plan.Call(numbered(person, spoken, phones[0], io { prefs.people }), phones[0].number), sure = true)
-            else -> if (unlocked("Unlock the phone to choose a number")) {
-                step = Step.Pick(
-                    "Which number for $who?",
-                    "Your choice will be remembered.",
-                    phones.map { Option(it.contactName, listOf(it.label, it.number).filter(String::isNotBlank).joinToString(", ")) { go { usePhone(person, spoken, it) } } } + fromContacts,
-                )
-            }
-        }
-    }
-
-    private suspend fun pickContact(person: Person?, spoken: String?) {
-        if (!unlocked("Unlock the phone to open your contacts")) return
-        val phone = host.pickNumber()
-        if (phone == null) step = Step.Failed("No number was chosen", listOf(tryAgain()))
-        else usePhone(person, spoken, phone)
-    }
-
-    private suspend fun usePhone(person: Person?, spoken: String?, phone: Phone) {
-        val chosen = numbered(person, spoken, phone, io { prefs.people })
-        io { prefs.save(chosen) }
-        confirm(Plan.Call(chosen, phone.number), sure = true)
-    }
-
     /** [sure] starts the countdown. Otherwise nothing happens without a tap. */
     private suspend fun confirm(plan: Plan, sure: Boolean) {
         if (plan is Plan.Message && plan.text.isBlank()) {
-            step = Step.Edit(plan)
+            dictate(plan)
             return
         }
         // Asked for now, so that no dialog interrupts the countdown.
-        val ready = when (plan) {
-            is Plan.Message -> allowed(Beeper.SEND, "Can't send without access to Beeper. Allow it and try again")
-            is Plan.Call -> allowed(Manifest.permission.CALL_PHONE, "Can't call without the phone permission. Allow it and try again")
-        }
-        if (!ready) return
+        if (plan is Plan.Message && !allowed(Beeper.SEND, "Can't send without access to Beeper. Allow it and try again")) return
         val confirm = Step.Confirm(plan, if (sure) prefs.countdownSeconds else null)
         step = confirm
         var left = confirm.secondsLeft ?: return
@@ -424,26 +401,42 @@ class Assistant(private val context: Context, private val host: Host) : Speech.E
     /** Leaves [from] before anything starts, so one confirmation can never run twice. */
     private fun execute(from: Step.Confirm) {
         if (!isCurrent(from)) return
-        val plan = from.plan
-        val working = Step.Working(if (plan is Plan.Message) "Sending…" else "Calling ${plan.person.nickname}…")
+        // Also when it fails: "her" must never mean the person before this one.
+        prefs.lastPersonId = from.plan.person.id
+        when (val plan = from.plan) {
+            is Plan.Message -> send(plan)
+            is Plan.Call -> place(plan)
+        }
+    }
+
+    /** Hands over to the other app. What happens there is up to it or to [CallService]. */
+    private fun place(plan: Plan.Call) {
+        val app = plan.platform.label
+        step = Step.Working("Opening $app…")
+        job?.cancel()
+        val links = plan.route?.links.orEmpty()
+        val opened = links.indices.any { i -> host.open(links[i]) && CallService.press(plan, links.drop(i), test) }
+        if (!opened) return show("$app couldn't be opened. Nobody was called", false)
+        appScope.launch { io { runCatching { prefs.save(plan.person) } } }
+        host.close()
+    }
+
+    private fun send(plan: Plan.Message) {
+        val working = Step.Working(if (test) "Testing…" else "Sending…")
         step = working
         job?.cancel()
         val app = context.applicationContext
-        // Also when it fails: "her" must never mean the person before this one.
-        prefs.lastPersonId = plan.person.id
+        val test = test
         // Not tied to the screen: closing it must not lose track of a message on its way.
         appScope.launch {
             val result = io {
-                val result = when (plan) {
-                    is Plan.Message -> Beeper.send(app, plan.roomId, plan.text)
-                    is Plan.Call -> PhoneCalls.call(app, plan.number)
-                }
+                val result = Beeper.send(app, plan.roomId, plan.text, test)
                 // Failing to remember the person must not look like a failed message.
                 if (result.isSuccess) runCatching { prefs.save(plan.person) }
                 result
             }
-            val text = result.fold({ plan.success() }, { it.message ?: "It didn't work. Check before you try again" })
-            if (isCurrent(working)) show(text, result.isSuccess) else Toast.makeText(app, text, Toast.LENGTH_LONG).show()
+            val text = result.fold({ if (test) "Test: everything worked, nothing was sent" else "Sent through Beeper to ${plan.person.nickname}" }, { it.message ?: "It didn't work. Check before you try again" })
+            if (isCurrent(working)) show(text, result.isSuccess) else CallService.say(app, text)
         }
     }
 
@@ -453,11 +446,6 @@ class Assistant(private val context: Context, private val host: Host) : Speech.E
             delay(1_500)
             host.close()
         }
-    }
-
-    private fun Plan.success() = when (this) {
-        is Plan.Message -> if (BuildConfig.DEBUG) "Practice mode: nothing was sent" else "Sent through Beeper to ${person.nickname}"
-        is Plan.Call -> if (BuildConfig.DEBUG) "Practice mode: nobody was called" else "Calling ${person.nickname}"
     }
 
     private suspend fun unlocked(reason: String): Boolean {
@@ -491,7 +479,10 @@ class Assistant(private val context: Context, private val host: Host) : Speech.E
     }
 }
 
-private val Command.Message.spoken get() = (who as? Who.Named)?.spoken
+private val Command.Contact.spoken get() = (who as? Who.Named)?.spoken
+
+/** Calls only work in some apps, so chats in the others are no answer to "who". */
+private fun Command.Contact.canUse(chat: Chat) = this !is Command.Call || Platform.of(chat.protocol) in Calls.PLATFORMS
 
 private val Chat.app get() = Platform.of(protocol)?.label ?: protocol
 
@@ -506,11 +497,7 @@ internal fun bestReading(
 ): Pair<String, Command> {
     val readings = texts.map { it to parse(it) }
     return readings.firstOrNull { (_, command) ->
-        val who = when (command) {
-            is Command.Message -> command.who
-            is Command.Call -> command.who
-            Command.Unknown -> null
-        }
+        val who = (command as? Command.Contact)?.who
         who == Who.Last || who is Who.Named && isKnown(who.spoken)
     } ?: readings.first()
 }
@@ -556,12 +543,4 @@ internal fun linked(person: Person?, spoken: String?, chat: Chat, people: List<P
         ?: Person(UUID.randomUUID().toString(), chat.title.ifBlank { spoken ?: "no name" }).withAlias(name)
     if (known.roomId != null) return known
     return known.copy(roomId = chat.roomId, chatTitle = chat.title, platform = Platform.of(chat.protocol))
-}
-
-/** The same for a phone number. */
-internal fun numbered(person: Person?, spoken: String?, phone: Phone, people: List<Person>): Person {
-    val name = basicForm(spoken, phone.contactName)
-    val known = person ?: people.find { it.number == phone.number }?.withAlias(name)
-        ?: Person(UUID.randomUUID().toString(), phone.contactName.ifBlank { spoken ?: "no name" }).withAlias(name)
-    return known.copy(number = phone.number)
 }

@@ -30,6 +30,11 @@ class Prefs(context: Context) {
         get() = store.getString("speechService", null)
         set(value) = store.edit { putString("speechService", value) }
 
+    /** Everything works, but no message is sent and no call button is pressed. */
+    var testMode: Boolean
+        get() = BuildConfig.DEBUG || store.getBoolean("testMode", true)
+        set(value) = store.edit { putBoolean("testMode", value) }
+
     var countdownSeconds: Int
         get() = store.getInt("countdownSeconds", 2)
         set(value) = store.edit { putInt("countdownSeconds", value) }
@@ -131,7 +136,7 @@ object PeopleJson {
                 .putOpt("platform", it.platform?.name)
                 .putOpt("roomId", it.roomId)
                 .putOpt("chatTitle", it.chatTitle)
-                .putOpt("number", it.number)
+                .putOpt("handle", it.handle)
         }
     ).toString()
 
@@ -154,7 +159,7 @@ object PeopleJson {
                 platform = Platform.entries.find { it.name == item.text("platform") },
                 roomId = item.text("roomId"),
                 chatTitle = item.text("chatTitle"),
-                number = item.text("number"),
+                handle = item.text("handle"),
             )
         }
     }

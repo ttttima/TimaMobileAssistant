@@ -83,10 +83,6 @@ class MatchingTest {
         assertEquals(found(mother), match("mamy tomka", mother))
         val own = chat("Mama \uD83D\uDE42", 1)
         assertEquals(found(own), match("mamie", own))
-        val phone = Phone("Mama Tomka", "500 600 700", "mobile")
-        assertEquals(emptyList<Phone>(), Matching.phones(listOf("tomka"), listOf(phone)))
-        assertEquals(emptyList<Phone>(), Matching.phones(listOf("mamy"), listOf(phone)))
-        assertEquals(listOf(phone), Matching.phones(listOf("mamy tomka"), listOf(phone)))
     }
 
     @Test fun similarNamesAreOnlyOffered() {
@@ -100,18 +96,5 @@ class MatchingTest {
         assertEquals(unsure(), match("jacek", old, barbara))
         val exact = chat("Tomek", 300)
         assertEquals(found(exact), match("tomek", exact, new))
-    }
-
-    @Test fun phonesWithoutDuplicates() {
-        val first = Phone("Babcia", "+48 500 600 700", "mobile")
-        val same = Phone("Babcia", "500-600-700", "home")
-        val zeros = Phone("Babcia", "0048500600700", "home")
-        val work = Phone("babcia praca", "500 600 701", "work")
-        val dziadek = Phone("Dziadek", "500 600 702", "mobile")
-        val all = listOf(first, same, zeros, work, dziadek)
-        assertEquals(listOf(first, work), Matching.phones(listOf("babci"), all))
-        assertEquals(listOf(first, work, dziadek), Matching.phones(listOf("babcia", "dziadek"), all))
-        assertEquals(emptyList<Phone>(), Matching.phones(listOf("basia"), all))
-        assertEquals(emptyList<Phone>(), Matching.phones(emptyList(), all))
     }
 }

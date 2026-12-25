@@ -23,9 +23,6 @@ data class Chat(
     val lastActivity: Long,
 )
 
-/** One row of the phone's contacts. */
-data class Phone(val contactName: String, val number: String, val label: String)
-
 data class Person(
     val id: String,
     val nickname: String,
@@ -33,7 +30,8 @@ data class Person(
     val platform: Platform? = null,
     val roomId: String? = null,
     val chatTitle: String? = null,
-    val number: String? = null,
+    /** Username in the app of [platform], for calls. */
+    val handle: String? = null,
 ) {
     val names get() = listOf(nickname) + aliases
 }
@@ -49,10 +47,15 @@ sealed interface Who {
 data class Draft(val text: String, val sure: Boolean)
 
 sealed interface Command {
+    /** A command about one person. [platform] is null when no app was named. */
+    sealed interface Contact : Command {
+        val who: Who
+        val platform: Platform?
+    }
+
     /** [draft] is null when the text still has to be translated from English. */
-    data class Message(val who: Who, val platform: Platform?, val draft: Draft?) : Command
-    /** [app] is set when a Messenger, Instagram or similar call was asked for, which isn't supported. */
-    data class Call(val who: Who, val app: Platform?) : Command
+    data class Message(override val who: Who, override val platform: Platform?, val draft: Draft?) : Contact
+    data class Call(override val who: Who, override val platform: Platform?) : Contact
     data object Unknown : Command
 }
 

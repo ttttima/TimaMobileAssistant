@@ -651,15 +651,4 @@ object Matching {
                 .map { formal -> words.toMutableList().also { it[index] = formal }.joinToString(" ") }
         }
     }
-
-    fun phones(names: List<String>, phones: List<Phone>): List<Phone> =
-        phones.filter { phone -> names.any { Names.matchesTitle(it, phone.contactName) } }
-            .distinctBy { sameNumberKey(it.number) }
-            // A single one is called without asking.
-            .let { if (it.size == 1 && isSomeoneElses(names, it[0].contactName)) emptyList() else it }
-
-    private fun sameNumberKey(number: String): String {
-        val digits = number.filter { it.isDigit() }.removePrefix("00").ifEmpty { return number }
-        return if (digits.length == 11) digits.removePrefix("48") else digits
-    }
 }
