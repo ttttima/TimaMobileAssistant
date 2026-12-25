@@ -38,6 +38,12 @@ Later versions are offered inside the app, under **Updates**.
 - **Test and Real.** Settings has a switch. Test does everything, opens the chat and finds the call button, but sends nothing and presses nothing. It starts on Test.
 - **Calls** happen in Messenger, Instagram or Telegram, never as phone calls. None of these apps lets other apps start a call, so the app opens the chat, checks the name at the top and presses the call button. That needs the app turned on under Accessibility. Instagram also needs the person's username, entered under People.
 
+## Speech
+
+With a free [Groq](https://console.groq.com) key in Settings, Whisper (large-v3-turbo) writes down what you say. It is
+far better at Polish than the phone, but your voice is sent to Groq and the text appears about a second after you stop
+talking. Without a key the phone's own speech service is used. The free tier allows roughly 2,000 commands a day.
+
 ## AI
 
 Simple Polish commands are handled on the phone. English messages and harder sentences need your own

@@ -44,11 +44,13 @@ class Speech(private val context: Context, private val events: Events) {
     }
 
     private var recognizer: SpeechRecognizer? = null
+    private val groq = GroqSpeech(events)
     private val handler = Handler(Looper.getMainLooper())
 
     /** [names] are words to expect, so that people's names are recognised better. */
-    fun start(language: String, names: List<String>) {
+    fun start(language: String, names: List<String>, groqKey: String? = null) {
         stop()
+        if (!groqKey.isNullOrBlank()) return groq.start(groqKey, language, names)
         val service = chosenSpeechService(context)
             ?: return events.onSpeechError("No speech recognition service is installed")
         val current = SpeechRecognizer.createSpeechRecognizer(context, service.component)
@@ -111,6 +113,7 @@ class Speech(private val context: Context, private val events: Events) {
     }
 
     fun stop() {
+        groq.stop()
         handler.removeCallbacksAndMessages(null)
         val old = recognizer
         recognizer = null

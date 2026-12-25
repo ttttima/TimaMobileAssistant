@@ -8,6 +8,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.text.format.DateUtils
@@ -83,6 +85,35 @@ import java.util.UUID
 import kotlin.concurrent.thread
 import kotlin.math.roundToInt
 
+/** A key kept encrypted in [Prefs]. Reading and writing it is slow, so both happen off the main thread. */
+private class SavedKey(private val read: () -> String?, private val write: (String?) -> Unit) {
+    /** Null until known. */
+    var saved by mutableStateOf<Boolean?>(null)
+    var busy by mutableStateOf(false)
+    var error by mutableStateOf<String?>(null)
+
+    fun load() = thread {
+        val known = read() != null
+        Handler(Looper.getMainLooper()).post { saved = known }
+    }
+
+    fun change(key: String?) {
+        busy = true
+        error = null
+        thread {
+            val worked = runCatching {
+                write(key)
+                read() == key
+            }.getOrDefault(false)
+            Handler(Looper.getMainLooper()).post {
+                busy = false
+                if (worked) saved = key != null
+                else error = if (key != null) "The key couldn't be saved. Try again." else "The key couldn't be removed. Try again."
+            }
+        }
+    }
+}
+
 /** The person being edited, with other names still as typed. */
 private data class PersonForm(
     val id: String,
@@ -149,9 +180,8 @@ class SettingsActivity : ComponentActivity() {
 
     private var state by mutableStateOf(State())
     /** Null until known. */
-    private var keySaved by mutableStateOf<Boolean?>(null)
-    private var keyBusy by mutableStateOf(false)
-    private var keyError by mutableStateOf<String?>(null)
+    private val claudeKey = SavedKey({ prefs.apiKey }, { prefs.apiKey = it })
+    private val groqKey = SavedKey({ prefs.groqKey }, { prefs.groqKey = it })
     private lateinit var prefs: Prefs
     private var askedAt = 0L
 
@@ -172,10 +202,8 @@ class SettingsActivity : ComponentActivity() {
         val bars = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         enableEdgeToEdge(bars, bars)
         prefs = Prefs(this)
-        thread {
-            val saved = prefs.apiKey != null
-            runOnUiThread { keySaved = saved }
-        }
+        claudeKey.load()
+        groqKey.load()
         setContent {
             AppTheme {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { Screens() }
@@ -218,22 +246,6 @@ class SettingsActivity : ComponentActivity() {
                 return startActivity(intent)
             } catch (_: ActivityNotFoundException) {
                 // Try the next, more general page.
-            }
-        }
-    }
-
-    private fun changeKey(key: String?) {
-        keyBusy = true
-        keyError = null
-        thread {
-            val worked = runCatching {
-                prefs.apiKey = key
-                prefs.apiKey == key
-            }.getOrDefault(false)
-            runOnUiThread {
-                keyBusy = false
-                if (worked) keySaved = key != null
-                else keyError = if (key != null) "The key couldn't be saved. Try again." else "The key couldn't be removed. Try again."
             }
         }
     }
@@ -318,7 +330,18 @@ class SettingsActivity : ComponentActivity() {
             Language()
             Looks()
             Countdown()
-            ApiKey()
+            KeySection(
+                "Groq key for speech",
+                "Free. Whisper on Groq writes down what you say much better than the phone does. Your voice is then sent to " +
+                    "Groq. Make a key at console.groq.com. Without one, the phone's own speech service is used.",
+                groqKey,
+            )
+            KeySection(
+                "Claude API key",
+                "Used only for commands the simple rules can't handle. Those are then sent to Anthropic, roughly " +
+                    "\$0.10 a month. The key is stored encrypted on this phone.",
+                claudeKey,
+            )
             if (!BuildConfig.DEBUG) Section("Updates") { UpdateSettings(Modifier.padding(horizontal = 8.dp)) }
         }
     }
@@ -488,15 +511,12 @@ class SettingsActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun ApiKey() = Section("Claude API key") {
+    private fun KeySection(title: String, about: String, key: SavedKey) = Section(title) {
         // Not saveable on purpose: saved state would hand the unencrypted key to the system.
         var typed by remember { mutableStateOf("") }
-        Quiet(
-            "Used only for commands the simple rules can't handle. Those are then sent to Anthropic, roughly " +
-                "\$0.10 a month. The key is stored encrypted on this phone."
-        )
+        Quiet(about)
         Column(Modifier.padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            when (keySaved) {
+            when (key.saved) {
                 null -> Unit
                 true -> Row(
                     Modifier.fillMaxWidth(),
@@ -504,7 +524,7 @@ class SettingsActivity : ComponentActivity() {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text("Key saved")
-                    TextButton(onClick = { changeKey(null) }, enabled = !keyBusy) { Text("Remove") }
+                    TextButton(onClick = { key.change(null) }, enabled = !key.busy) { Text("Remove") }
                 }
                 false -> {
                     OutlinedTextField(
@@ -520,15 +540,15 @@ class SettingsActivity : ComponentActivity() {
                             imeAction = ImeAction.Done,
                         ),
                     )
-                    Button(onClick = { changeKey(typed.trim()) }, enabled = typed.isNotBlank() && !keyBusy) {
-                        Text(if (keyBusy) "Saving…" else "Save")
+                    Button(onClick = { key.change(typed.trim()) }, enabled = typed.isNotBlank() && !key.busy) {
+                        Text(if (key.busy) "Saving…" else "Save")
                     }
                 }
             }
-            keyError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            key.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         }
         // Forget the typed key once it is stored.
-        if (keySaved == true && typed.isNotEmpty()) typed = ""
+        if (key.saved == true && typed.isNotEmpty()) typed = ""
     }
 }
 

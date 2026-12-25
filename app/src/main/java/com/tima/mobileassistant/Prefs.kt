@@ -51,10 +51,18 @@ class Prefs(context: Context) {
 
     /** Encrypted at rest. Null when none is saved or it can't be decrypted. Slow, call off the main thread. */
     var apiKey: String?
-        get() = store.getString("apiKey", null)?.let(KeyBox::open)
+        get() = store.getString("apiKey", null)?.let { KeyBox.open(it, "apiKey") }
         set(value) {
             val key = value?.trim().orEmpty()
-            store.edit { if (key.isEmpty()) remove("apiKey") else putString("apiKey", KeyBox.close(key)) }
+            store.edit { if (key.isEmpty()) remove("apiKey") else putString("apiKey", KeyBox.close(key, "apiKey")) }
+        }
+
+    /** Groq key for Whisper speech, encrypted like [apiKey]. Slow, call off the main thread. */
+    var groqKey: String?
+        get() = store.getString("groqKey", null)?.let { KeyBox.open(it, "groqKey") }
+        set(value) {
+            val key = value?.trim().orEmpty()
+            store.edit { if (key.isEmpty()) remove("groqKey") else putString("groqKey", KeyBox.close(key, "groqKey")) }
         }
 
     var people: List<Person>
@@ -95,15 +103,14 @@ class Prefs(context: Context) {
 /** Encrypts with a key that never leaves the Android Keystore. */
 private object KeyBox {
     private const val STORE = "AndroidKeyStore"
-    private const val ALIAS = "apiKey"
     private const val CIPHER = "AES/GCM/NoPadding"
     private const val IV_BYTES = 12
 
-    fun close(text: String): String {
+    fun close(text: String, alias: String): String {
         // A new key every time, so a damaged old one can't block saving.
         val key = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, STORE).run {
             init(
-                KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                     .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                     .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                     .setKeySize(256)
@@ -115,9 +122,9 @@ private object KeyBox {
         return Base64.encodeToString(cipher.iv + cipher.doFinal(text.encodeToByteArray()), Base64.NO_WRAP)
     }
 
-    fun open(boxed: String): String? = try {
+    fun open(boxed: String, alias: String): String? = try {
         val bytes = Base64.decode(boxed, Base64.NO_WRAP)
-        val key = KeyStore.getInstance(STORE).apply { load(null) }.getKey(ALIAS, null) as SecretKey
+        val key = KeyStore.getInstance(STORE).apply { load(null) }.getKey(alias, null) as SecretKey
         val cipher = Cipher.getInstance(CIPHER)
         cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, bytes, 0, IV_BYTES))
         cipher.doFinal(bytes, IV_BYTES, bytes.size - IV_BYTES).decodeToString()

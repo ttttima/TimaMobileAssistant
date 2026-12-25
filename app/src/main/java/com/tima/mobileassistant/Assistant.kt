@@ -136,7 +136,7 @@ class Assistant(private val context: Context, private val host: Host) : Speech.E
         go(Step.Listening()) {
             if (!allowed(Manifest.permission.RECORD_AUDIO, "Can't hear you without the microphone. Allow it and try again")) return@go
             val names = io { prefs.people }.flatMap { it.names }
-            speech.start(language, names)
+            speech.start(language, names, io { prefs.groqKey })
         }
     }
 
@@ -155,7 +155,7 @@ class Assistant(private val context: Context, private val host: Host) : Speech.E
         heard = ""
         go(Step.Listening(plan)) {
             if (allowed(Manifest.permission.RECORD_AUDIO, "Can't hear you without the microphone. Allow it and try again")) {
-                speech.start("pl-PL", emptyList())
+                speech.start("pl-PL", emptyList(), io { prefs.groqKey })
             }
         }
     }
